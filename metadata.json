@@ -1,0 +1,8 @@
+{
+  "task": "split-message",
+  "language": "TypeScript",
+  "language_version": "TypeScript 5.9.3 (Node.js 26.12.1)",
+  "topic": "text-processing",
+  "hours_spent": 6.0,
+  "ai_tools_used": "none"
+}
