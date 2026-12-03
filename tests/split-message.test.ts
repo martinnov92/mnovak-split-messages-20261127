@@ -13,7 +13,11 @@ const {splitMessage} =
         : await import('../solution/split-message.ts');
 
 // Allow invalid argument types in validation tests.
-const looseSplitMessage = splitMessage as (text: unknown, maxChunkLength: unknown) => string[];
+const looseSplitMessage = splitMessage as (
+    text: unknown,
+    maxChunkLength: unknown,
+    options?: unknown,
+) => string[];
 
 const segmenter = new Intl.Segmenter('und', {granularity: 'grapheme'});
 const segmentLength = (s: string) => [...segmenter.segment(s)].length;
@@ -40,13 +44,40 @@ describe('arguments', () => {
   });
 
   it('maxChunkLength has to be a positive safe integer', () => {
-    for (const invalidMaxChunkLenght of [0, -1, 2.5, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1]) {
-      assert.throws(() => splitMessage('Hello', invalidMaxChunkLenght), RangeError, `maxChunkLength ${invalidMaxChunkLenght}`);
+    for (const invalidMaxChunkLength of [
+      0,
+      -1,
+      2.5,
+      NaN,
+      Infinity,
+      -Infinity,
+      Number.MAX_SAFE_INTEGER + 1,
+    ]) {
+      assert.throws(
+          () => splitMessage('Hello', invalidMaxChunkLength),
+          RangeError,
+          `maxChunkLength ${invalidMaxChunkLength}`,
+      );
     }
   });
 
-  it('wrong text parameter is reported before wrong maxChunkLength', () => {
-    assert.throws(() => looseSplitMessage(42, 0), TypeError);
+  it('options must be a plain object with boolean numbering', () => {
+    assert.throws(() => looseSplitMessage('Hello', 10, null), TypeError);
+    assert.throws(() => looseSplitMessage('Hello', 10, 'numbering'), TypeError);
+    assert.throws(() => looseSplitMessage('Hello', 10, []), TypeError);
+    assert.throws(() => looseSplitMessage('Hello', 10, {numbering: 'true'}), TypeError);
+    assert.throws(() => looseSplitMessage('Hello', 10, {numbering: 1}), TypeError);
+  });
+
+  it('wrong text parameter is reported before wrong maxChunkLength and options', () => {
+    assert.throws(() => looseSplitMessage(42, 0, null), TypeError);
+    assert.throws(() => looseSplitMessage('Hello', 0, null), RangeError);
+  });
+
+  it('options object is not modified', () => {
+    const options = {numbering: true};
+    splitMessage('alpha beta gamma', 14, options);
+    assert.deepEqual(options, {numbering: true});
   });
 
   it('huge maxChunkLength is fine', () => {
@@ -72,12 +103,11 @@ describe('trimming, normalizing and short input', () => {
   });
 
   it('non-breaking space is just a character', () => {
-    assert.deepEqual(splitMessage(' abc ', 10), [' abc ']);
-    assert.deepEqual(splitMessage(' ', 3), [' ']);
+    assert.deepEqual(splitMessage('\u00A0abc\u00A0', 10), ['\u00A0abc\u00A0']);
+    assert.deepEqual(splitMessage('\u00A0', 3), ['\u00A0']);
   });
 
   it('text exactly as long as the maxChunkLength is kept together', () => {
-    // there's a space/newline in the middle on purpose, a check that is off by one would be searching for a split
     assert.deepEqual(splitMessage('ahoj světe', 10), ['ahoj světe']);
     assert.deepEqual(splitMessage('ab\ncd', 5), ['ab\ncd']);
   });
@@ -97,7 +127,10 @@ describe('paragraphs and lines', () => {
   });
 
   it('paragraph break right at the maxChunkLength', () => {
-    assert.deepEqual(splitMessage('12345\n\n67890', 5), ['12345', '67890']);
+    assert.deepEqual(
+        splitMessage('a\n\nb\n\nc', 4),
+        ['a\n\nb', 'c'],
+    );
   });
 
   it('extra blank lines between paragraphs disappear', () => {
@@ -154,7 +187,6 @@ describe('sentences', () => {
   });
 
   it('punctuation just past the maxChunkLength is not used', () => {
-    // the "!" is the 6th character, so "Hello" is cut hard and "!" is left behind
     assert.deepEqual(splitMessage('Hello! World', 5), ['Hello', '!', 'World']);
   });
 
@@ -169,7 +201,6 @@ describe('sentences', () => {
 
 describe('words', () => {
   it('word ending exactly at the maxChunkLength', () => {
-    // "world, how" is exactly 10 and the space after it is the 11th character
     assert.deepEqual(splitMessage('Hello world, how are you?', 10), [
       'Hello',
       'world, how',
@@ -187,7 +218,7 @@ describe('words', () => {
   });
 
   it('non-breaking space does not separate words', () => {
-    assert.deepEqual(splitMessage('foo bar baz', 5), ['foo b', 'ar', 'baz']);
+    assert.deepEqual(splitMessage('foo\u00A0bar baz', 5), ['foo\u00A0b', 'ar', 'baz']);
   });
 });
 
@@ -226,7 +257,7 @@ describe('unicode', () => {
   });
 
   it('letters with combining accents stay whole', () => {
-    assert.deepEqual(splitMessage('éáč', 2), ['éá', 'č']);
+    assert.deepEqual(splitMessage('e\u0301a\u0301c\u030C', 2), ['e\u0301a\u0301', 'c\u030C']);
   });
 
   it('Czech text with emoji', () => {
@@ -238,7 +269,131 @@ describe('unicode', () => {
   });
 });
 
-describe('answers from a shop bot', () => {
+describe('inline code spans', () => {
+  it('inline code span is kept intact instead of splitting on internal space', () => {
+    assert.deepEqual(splitMessage('Run `npm test` now', 12), ['Run', '`npm test`', 'now']);
+  });
+
+  it('sentence punctuation inside inline code is not a sentence end', () => {
+    assert.deepEqual(splitMessage('A `foo. bar` baz', 12), ['A `foo. bar`', 'baz']);
+  });
+
+  it('oversized inline code span falls back to hard cut', () => {
+    assert.deepEqual(splitMessage('`super long`', 6), ['`super', 'long`']);
+  });
+
+  it('unmatched backtick on a line is ordinary text', () => {
+    assert.deepEqual(splitMessage('Say `hi there now', 10), ['Say `hi', 'there now']);
+  });
+});
+
+describe('block quotes', () => {
+  it('carries > prefix onto continuation chunk on mid-line split', () => {
+    assert.deepEqual(splitMessage('> Hello world, how are you?', 15), [
+      '> Hello world,',
+      '> how are you?',
+    ]);
+  });
+
+  it('does not split at the space inside the > prefix', () => {
+    assert.deepEqual(splitMessage('> superlongword', 7), ['> super', '> longw', '> ord']);
+  });
+
+  it('does not double-prefix multi-line quotes separated by newline', () => {
+    assert.deepEqual(splitMessage('> First line\n> Second line', 15), [
+      '> First line',
+      '> Second line',
+    ]);
+  });
+
+  it('quote continuation resets when skipped trailing whitespace crosses a newline', () => {
+    assert.deepEqual(splitMessage('> Hi.   \nWorld', 7), ['> Hi.', 'World']);
+  });
+
+  it('only literal "> " starts a quoted line', () => {
+    assert.deepEqual(splitMessage('>hello world', 8), ['>hello', 'world']);
+    assert.deepEqual(splitMessage('>\thello world', 8), ['>\thello', 'world']);
+    assert.deepEqual(splitMessage('>\u00A0hello world', 8), ['>\u00A0hello', 'world']);
+  });
+
+  it('throws RangeError when maxChunkLength cannot fit a quoted line split', () => {
+    assert.throws(() => splitMessage('> hello', 2), RangeError);
+    assert.deepEqual(splitMessage('> a', 3), ['> a']);
+    assert.deepEqual(splitMessage('> ab', 3), ['> a', '> b']);
+  });
+});
+
+describe('numbering and interacting rules', () => {
+  it('omits numbering suffix when the message fits in a single chunk', () => {
+    assert.deepEqual(splitMessage('hello', 5, {numbering: true}), ['hello']);
+    assert.deepEqual(splitMessage('a', 1, {numbering: true}), ['a']);
+  });
+
+  it('counts numbering suffix inside maxChunkLength', () => {
+    assert.deepEqual(splitMessage('alpha beta gamma', 14, {numbering: true}), [
+      'alpha (1/3)',
+      'beta (2/3)',
+      'gamma (3/3)',
+    ]);
+  });
+
+  it('numbering across 9 to 10 accounts for two-digit chunk index k', () => {
+    assert.deepEqual(splitMessage('aa bb cc dd ee ff gg hh ii jj', 9, {numbering: true}), [
+      'aa (1/11)',
+      'bb (2/11)',
+      'cc (3/11)',
+      'dd (4/11)',
+      'ee (5/11)',
+      'ff (6/11)',
+      'gg (7/11)',
+      'hh (8/11)',
+      'ii (9/11)',
+      'j (10/11)',
+      'j (11/11)',
+    ]);
+  });
+
+  it('crossing 9 to 10 throws RangeError if two-digit total leaves no room', () => {
+    assert.deepEqual(splitMessage('abcdefghi', 7, {numbering: true}), [
+      'a (1/9)',
+      'b (2/9)',
+      'c (3/9)',
+      'd (4/9)',
+      'e (5/9)',
+      'f (6/9)',
+      'g (7/9)',
+      'h (8/9)',
+      'i (9/9)',
+    ]);
+    assert.throws(() => splitMessage('abcdefghij', 7, {numbering: true}), RangeError);
+    assert.throws(() => splitMessage('abcdefg', 6, {numbering: true}), RangeError);
+  });
+
+  it('combines inline code, block quote continuation, and numbering', () => {
+    assert.deepEqual(splitMessage('> Run `npm test` now', 18, {numbering: true}), [
+      '> Run (1/3)',
+      '> `npm test` (2/3)',
+      '> now (3/3)',
+    ]);
+    assert.deepEqual(splitMessage('> one two three', 12, {numbering: true}), [
+      '> one (1/4)',
+      '> two (2/4)',
+      '> thre (3/4)',
+      '> e (4/4)',
+    ]);
+    assert.throws(() => splitMessage('> hi there', 8, {numbering: true}), RangeError);
+  });
+});
+
+describe('performance and answers from a shop bot', () => {
+  it('handles 20,000 characters with maxChunkLength 1 in linear time', () => {
+    const chunks = splitMessage('a'.repeat(20_000), 1);
+
+    assert.equal(chunks.length, 20_000);
+    assert.equal(chunks[0], 'a');
+    assert.equal(chunks[19_999], 'a');
+  });
+
   it('short Czech answer', () => {
     const answer = 'Objednávka je na cestě. Doručení do 2 dnů, SMS přijde ráno.';
 
@@ -264,10 +419,12 @@ describe('answers from a shop bot', () => {
 
       for (const chunk of chunks) {
         assert.ok(chunk.length > 0, `empty chunk at maxChunkLength ${maxChunkLength}`);
-        assert.ok(segmentLength(chunk) <= maxChunkLength, `"${chunk}" is longer than ${maxChunkLength}`);
+        assert.ok(
+            segmentLength(chunk) <= maxChunkLength,
+            `"${chunk}" is longer than ${maxChunkLength}`,
+        );
         assert.equal(chunk, chunk.replace(/^[ \t\n]+|[ \t\n]+$/g, ''), 'chunk was not trimmed');
       }
-      // no word is longer than the smallest maxChunkLength, so only whitespace may go missing
       assert.equal(squash(chunks.join(' ')), squash(answer), `maxChunkLength ${maxChunkLength}`);
     }
   });
