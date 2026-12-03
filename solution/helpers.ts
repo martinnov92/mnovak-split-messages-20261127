@@ -11,17 +11,7 @@ export const isWhitespace = (char: string): boolean =>
 const isSentencePunctuation = (char: string): boolean =>
     char === '.' || char === '!' || char === '?';
 
-export const digitCount = (value: number): number => {
-  let count = 1;
-  let current = value;
-
-  while (current >= 10) {
-    current = Math.floor(current / 10);
-    count += 1;
-  }
-
-  return count;
-};
+export const digitCount = (value: number): number => String(value).length;
 
 export const getSuffixLength = (chunkNumber: number, totalDigits: number): number =>
     4 + digitCount(chunkNumber) + totalDigits;
@@ -73,9 +63,7 @@ export const findInlineCodeMask = (
       }
 
       if (close < end && segments[close].includes('`')) {
-        for (let k = i; k <= close; k += 1) {
-          mask[k] = 1;
-        }
+        mask.fill(1, i, close + 1);
 
         i = close + 1;
         continue;

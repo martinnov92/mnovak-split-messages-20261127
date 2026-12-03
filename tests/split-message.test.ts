@@ -61,7 +61,7 @@ describe('arguments', () => {
     }
   });
 
-  it('options must be a plain object with boolean numbering', () => {
+  it('rejects invalid options and numbering values', () => {
     assert.throws(() => looseSplitMessage('Hello', 10, null), TypeError);
     assert.throws(() => looseSplitMessage('Hello', 10, 'numbering'), TypeError);
     assert.throws(() => looseSplitMessage('Hello', 10, []), TypeError);
@@ -386,7 +386,7 @@ describe('numbering and interacting rules', () => {
 });
 
 describe('performance and answers from a shop bot', () => {
-  it('handles 20,000 characters with maxChunkLength 1 in linear time', () => {
+  it('handles 20,000 characters with maxChunkLength 1', () => {
     const chunks = splitMessage('a'.repeat(20_000), 1);
 
     assert.equal(chunks.length, 20_000);
@@ -412,7 +412,8 @@ describe('performance and answers from a shop bot', () => {
       'Pokud chcete změnit výdejní místo, napište mi prosím nové město. Případně mi dejte vědět, jestli vám můžu pomoct s něčím dalším!',
       'Hezký den 🙂',
     ].join('\n');
-    const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+    const squash = (s: string) =>
+        s.replace(/[ \t\n]+/g, ' ').replace(/^ | $/g, '');
 
     for (const maxChunkLength of [30, 55, 120]) {
       const chunks = splitMessage(answer, maxChunkLength);
