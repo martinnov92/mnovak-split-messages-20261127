@@ -37,3 +37,4 @@ for patch in mutants/*.patch; do
   fi
   git apply -R "$patch"
 done
+```
