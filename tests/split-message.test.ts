@@ -304,6 +304,17 @@ describe('indivisible tokens (inline code, URLs, Markdown links)', () => {
     ]);
   });
 
+  it('combining accents in markdown links preserve the token and its graphemes', () => {
+    assert.deepEqual(splitMessage('X[\u0301a b](u)Z', 9), ['X[\u0301a b](u)', 'Z']);
+    assert.deepEqual(splitMessage('XX[\u0301](u)Z', 5), ['XX', '[\u0301](u)', 'Z']);
+    assert.deepEqual(splitMessage('X[a b](\u0301)Z', 8), ['X[a b](\u0301)', 'Z']);
+    assert.deepEqual(splitMessage('X[a b](u)\u0301Z', 9), ['X[a b](u)\u0301', 'Z']);
+  });
+
+  it('combining accent between link delimiters makes the link ordinary text', () => {
+    assert.deepEqual(splitMessage('X[a b]\u0301(u)Z', 9), ['X[a', 'b]\u0301(u)Z']);
+  });
+
   it('URL without preceding space breaks before the URL when it fits', () => {
     assert.deepEqual(splitMessage('URL:https://example.com', 19), [
       'URL:',
@@ -379,6 +390,14 @@ describe('nested block quotes and list prefixes', () => {
     assert.deepEqual(splitMessage('> ab', 3), ['> a', '> b']);
     assert.deepEqual(splitMessage('  - ab', 5), ['  - a', '  - b']);
   });
+
+  it('requires content after spaces and tabs following the initial prefix', () => {
+    assert.throws(() => splitMessage('>    abc', 3), RangeError);
+    assert.throws(() => splitMessage('>    abc', 5), RangeError);
+    assert.deepEqual(splitMessage('>    abc', 6), ['>    a', '> bc']);
+    assert.throws(() => splitMessage('  - \t abc', 6), RangeError);
+    assert.deepEqual(splitMessage('  - \t abc', 7), ['  - \t a', '  - bc']);
+  });
 });
 
 describe('fenced code blocks', () => {
@@ -426,6 +445,20 @@ describe('fenced code blocks', () => {
     assert.deepEqual(splitMessage('```code```\nHello world', 12), ['```code```', 'Hello world']);
   });
 
+  it('extra backtick with a combining accent prevents a fence from opening', () => {
+    assert.deepEqual(splitMessage('``` x`\u0301\na b c d\n```', 11), [
+      '``` x`\u0301',
+      'a b c d\n```',
+    ]);
+  });
+
+  it('combining accent after the opening fence is preserved when the block splits', () => {
+    assert.deepEqual(splitMessage('```\u0301\nabcd\n```', 10), [
+      '```\u0301\nab\n```',
+      '```\u0301\ncd\n```',
+    ]);
+  });
+
   it('throws RangeError when a code block cannot fit within maxChunkLength', () => {
     assert.deepEqual(splitMessage('```ts\n```', 9), ['```ts\n```']);
     assert.throws(() => splitMessage('```ts\n```', 8), RangeError);
@@ -449,6 +482,16 @@ describe('numbering and interacting rules', () => {
       'alpha (1/3)',
       'beta (2/3)',
       'gamma (3/3)',
+    ]);
+  });
+
+  it('numbering leaves room for content after the initial prefix and its spaces', () => {
+    assert.throws(() => splitMessage('>    abcdefghij', 11, {numbering: true}), RangeError);
+    assert.deepEqual(splitMessage('>    abcdefghij', 12, {numbering: true}), [
+      '>    a (1/4)',
+      '> bcde (2/4)',
+      '> fghi (3/4)',
+      '> j (4/4)',
     ]);
   });
 

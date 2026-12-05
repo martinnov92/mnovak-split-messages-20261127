@@ -203,7 +203,7 @@ const splitWithBudget = (
     if (
         split.isMidLine &&
         initialPrefixEnd !== -1 &&
-        effectiveBudget < initialPrefixEnd - cursor + 1
+        split.index <= minContentIndex
     ) {
       throw new RangeError('maxChunkLength is too small to split a prefixed line.');
     }
@@ -256,7 +256,7 @@ export function splitMessage(
 
   if (options !== undefined) {
     if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-      throw new TypeError('Options must be a plain object.');
+      throw new TypeError('Options must be a non-null object other than an array.');
     }
 
     if (options.numbering !== undefined && typeof options.numbering !== 'boolean') {
@@ -266,7 +266,7 @@ export function splitMessage(
     numbering = options.numbering ?? false;
   }
 
-  // Normalize line text break
+  // Normalize line endings
   const normalizedText = text
       .replaceAll('\r\n', '\n')
       .replaceAll('\r', '\n');

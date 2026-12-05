@@ -40,7 +40,7 @@ The function splits a message into non-empty chunks of at most `maxChunkLength` 
    - a single bullet marker (`"- "`, `"* "`, or `"+ "`, for example `"- "`, `"  - "`, `"\t* "`).
    - When a line with a structured prefix is split mid-line and the next chunk continues on the same line (skipping whitespace does not cross a `\n`), the next chunk carries that full structured prefix including its indentation (counted within `maxChunkLength`).
    - Spaces/tabs within or immediately after the initial structured prefix are not word-break positions, and sentence breaks only apply after the prefix and any immediately following spaces/tabs.
-   - If splitting a prefixed line mid-line leaves no room for at least 1 grapheme of content after the prefix, throw `RangeError`.
+   - If splitting a prefixed line mid-line cannot include at least 1 non-whitespace grapheme after the prefix and any immediately following spaces/tabs, throw `RangeError`.
 8. **Indivisible tokens.** Outside fenced code blocks, the following single-line tokens are indivisible (checked left to right in this priority):
    - Inline code spans: `` `...` `` paired on the same line (an unmatched `` ` `` is ordinary text).
    - Markdown links: `[text](url)` on a single line where `text` is non-empty without `[`, `]`, or `\n`, and `url` is non-empty without whitespace, `(`, or `)`.

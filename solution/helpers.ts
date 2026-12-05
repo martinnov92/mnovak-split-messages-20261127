@@ -140,22 +140,9 @@ const isOpeningFenceLine = (
     lineStart: number,
     lineEnd: number,
 ): boolean => {
-  if (
-      lineEnd - lineStart < 3 ||
-      segments[lineStart] !== '`' ||
-      segments[lineStart + 1] !== '`' ||
-      segments[lineStart + 2] !== '`'
-  ) {
-    return false;
-  }
+  const line = segments.slice(lineStart, lineEnd).join('');
 
-  for (let i = lineStart + 3; i < lineEnd; i += 1) {
-    if (segments[i] === '`') {
-      return false;
-    }
-  }
-
-  return true;
+  return line.startsWith('```') && !line.slice(3).includes('`');
 };
 
 const isClosingFenceLine = (
@@ -251,50 +238,52 @@ const matchMarkdownLinkEnd = (
     i: number,
     end: number,
 ): number => {
-  if (segments[i] !== '[') {
+  const openBracket = segments[i].indexOf('[');
+
+  if (openBracket === -1) {
     return -1;
   }
 
-  let closeBracket = i + 1;
+  let hasContent = false;
+  let state: 'label' | 'url-open' | 'url' = 'label';
 
-  while (
-      closeBracket < end &&
-      segments[closeBracket] !== '\n' &&
-      segments[closeBracket] !== '[' &&
-      segments[closeBracket] !== ']'
+  for (let pos = i; pos < end; pos += 1) {
+    const segment = segments[pos];
+
+    // Read literal syntax within each grapheme without splitting the grapheme.
+    for (let charIndex = pos === i ? openBracket + 1 : 0; charIndex < segment.length; charIndex += 1) {
+      const char = segment[charIndex];
+
+      if (state === 'url-open') {
+        if (char !== '(') {
+          return -1;
+        }
+
+        state = 'url';
+        hasContent = false;
+      } else if (char === (state === 'label' ? ']' : ')')) {
+        if (!hasContent) {
+          return -1;
+        }
+
+        if (state === 'url') {
+          return pos + 1;
+        }
+
+        state = 'url-open';
+      } else if (
+          state === 'label'
+              ? char === '[' || char === '\n'
+              : isWhitespace(char) || char === '('
       ) {
-    closeBracket += 1;
+        return -1;
+      } else {
+        hasContent = true;
+      }
+    }
   }
 
-  if (
-      closeBracket === i + 1 ||
-      closeBracket + 2 >= end ||
-      segments[closeBracket] !== ']' ||
-      segments[closeBracket + 1] !== '('
-  ) {
-    return -1;
-  }
-
-  let closeParen = closeBracket + 2;
-
-  while (
-      closeParen < end &&
-      !isWhitespace(segments[closeParen]) &&
-      segments[closeParen] !== '(' &&
-      segments[closeParen] !== ')'
-      ) {
-    closeParen += 1;
-  }
-
-  if (
-      closeParen === closeBracket + 2 ||
-      closeParen >= end ||
-      segments[closeParen] !== ')'
-  ) {
-    return -1;
-  }
-
-  return closeParen + 1;
+  return -1;
 };
 
 const matchUrlSchemeLength = (
