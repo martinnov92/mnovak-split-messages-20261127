@@ -5,16 +5,45 @@ export interface SplitPoint {
   isMidLine: boolean;
 }
 
+export interface CodeBlock {
+  start: number;
+  end: number;
+  openFence: string;
+  openFenceLength: number;
+  bodyStart: number;
+  bodyEnd: number;
+}
+
 export const isWhitespace = (char: string): boolean =>
     char === ' ' || char === '\n' || char === '\t';
 
+const isHorizontalSpace = (char: string): boolean =>
+    char === ' ' || char === '\t';
+
 const isSentencePunctuation = (char: string): boolean =>
     char === '.' || char === '!' || char === '?';
+
+const isBulletChar = (char: string): boolean =>
+    char === '-' || char === '*' || char === '+';
+
+const isTrailingUrlPunctuation = (char: string): boolean =>
+    char === '.' ||
+    char === '!' ||
+    char === '?' ||
+    char === ',' ||
+    char === ';' ||
+    char === ':';
 
 export const digitCount = (value: number): number => String(value).length;
 
 export const getSuffixLength = (chunkNumber: number, totalDigits: number): number =>
     4 + digitCount(chunkNumber) + totalDigits;
+
+export const splitTextToSegmentsArray = (text: string): string[] => {
+  const segments = segmenter.segment(text);
+
+  return Array.from(segments, (item) => item.segment);
+};
 
 export const trimWhitespace = (
     chars: string[],
@@ -35,37 +64,346 @@ export const trimWhitespace = (
   return [left, right];
 };
 
-export const splitTextToSegmentsArray = (text: string): string[] => {
-  const segments = segmenter.segment(text);
+/**
+ * Returns the exclusive end index of a structured line prefix (optional
+ * indentation + nested `> ` quotes and/or `- ` / `* ` / `+ ` bullet marker),
+ * or `-1` if the line at `lineStart` has no structured prefix.
+ */
+export const getLinePrefixEnd = (
+    segments: string[],
+    lineStart: number,
+    end: number,
+): number => {
+  let pos = lineStart;
 
-  return Array.from(segments, (item) => item.segment);
+  while (pos < end && isHorizontalSpace(segments[pos])) {
+    pos += 1;
+  }
+
+  let prefixEnd = -1;
+
+  while (pos + 1 < end && segments[pos] === '>' && segments[pos + 1] === ' ') {
+    pos += 2;
+    prefixEnd = pos;
+  }
+
+  let bulletPos = pos;
+
+  if (prefixEnd !== -1) {
+    while (bulletPos < end && isHorizontalSpace(segments[bulletPos])) {
+      bulletPos += 1;
+    }
+  }
+
+  if (
+      bulletPos + 1 < end &&
+      isBulletChar(segments[bulletPos]) &&
+      segments[bulletPos + 1] === ' '
+  ) {
+    prefixEnd = bulletPos + 2;
+  }
+
+  return prefixEnd;
 };
 
-export const findInlineCodeMask = (
+/**
+ * Trims leading and trailing whitespace while preserving indentation on the
+ * first non-blank line when it begins with a structured quote or list prefix.
+ */
+export const trimDocumentBounds = (segments: string[]): [number, number] => {
+  let right = segments.length;
+
+  while (right > 0 && isWhitespace(segments[right - 1])) {
+    right -= 1;
+  }
+
+  let left = 0;
+  let lineStart = 0;
+
+  while (left < right && isWhitespace(segments[left])) {
+    if (segments[left] === '\n') {
+      lineStart = left + 1;
+    }
+
+    left += 1;
+  }
+
+  if (lineStart < left && getLinePrefixEnd(segments, lineStart, right) !== -1) {
+    left = lineStart;
+  }
+
+  return [left, right];
+};
+
+const isOpeningFenceLine = (
+    segments: string[],
+    lineStart: number,
+    lineEnd: number,
+): boolean => {
+  if (
+      lineEnd - lineStart < 3 ||
+      segments[lineStart] !== '`' ||
+      segments[lineStart + 1] !== '`' ||
+      segments[lineStart + 2] !== '`'
+  ) {
+    return false;
+  }
+
+  for (let i = lineStart + 3; i < lineEnd; i += 1) {
+    if (segments[i] === '`') {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const isClosingFenceLine = (
+    segments: string[],
+    lineStart: number,
+    lineEnd: number,
+): boolean =>
+    lineEnd - lineStart === 3 &&
+    segments[lineStart] === '`' &&
+    segments[lineStart + 1] === '`' &&
+    segments[lineStart + 2] === '`';
+
+export const findCodeBlocks = (
     segments: string[],
     start: number,
     end: number,
-): Uint8Array => {
+): { blocks: CodeBlock[]; blockAt: Int32Array } => {
+  let lineStart = start;
+
+  const blocks: CodeBlock[] = [];
+  const blockAt = new Int32Array(segments.length).fill(-1);
+
+  while (lineStart < end) {
+    let lineEnd = lineStart;
+
+    while (lineEnd < end && segments[lineEnd] !== '\n') {
+      lineEnd += 1;
+    }
+
+    if (isOpeningFenceLine(segments, lineStart, lineEnd)) {
+      let closed = false;
+      let scanStart = lineEnd + 1;
+
+      while (scanStart < end) {
+        let scanEnd = scanStart;
+
+        while (scanEnd < end && segments[scanEnd] !== '\n') {
+          scanEnd += 1;
+        }
+
+        if (isClosingFenceLine(segments, scanStart, scanEnd)) {
+          const blockIndex = blocks.length;
+
+          blocks.push({
+            start: lineStart,
+            end: scanEnd,
+            openFence: segments.slice(lineStart, lineEnd).join(''),
+            openFenceLength: lineEnd - lineStart,
+            bodyStart: lineEnd + 1,
+            bodyEnd: scanStart - 1,
+          });
+
+          blockAt.fill(blockIndex, lineStart, scanEnd);
+          lineStart = scanEnd + 1;
+          closed = true;
+
+          break;
+        }
+
+        scanStart = scanEnd + 1;
+      }
+
+      if (!closed) {
+        break;
+      }
+    } else {
+      lineStart = lineEnd + 1;
+    }
+  }
+
+  return {
+    blocks,
+    blockAt,
+  };
+};
+
+export const isCodeBlockEnd = (
+    exclusiveEnd: number,
+    blocks: CodeBlock[],
+    blockAt: Int32Array,
+): boolean => {
+  if (exclusiveEnd <= 0) {
+    return false;
+  }
+
+  const blockIndex = blockAt[exclusiveEnd - 1];
+
+  return blockIndex !== -1 && blocks[blockIndex].end === exclusiveEnd;
+};
+
+const matchMarkdownLinkEnd = (
+    segments: string[],
+    i: number,
+    end: number,
+): number => {
+  if (segments[i] !== '[') {
+    return -1;
+  }
+
+  let closeBracket = i + 1;
+
+  while (
+      closeBracket < end &&
+      segments[closeBracket] !== '\n' &&
+      segments[closeBracket] !== '[' &&
+      segments[closeBracket] !== ']'
+      ) {
+    closeBracket += 1;
+  }
+
+  if (
+      closeBracket === i + 1 ||
+      closeBracket + 2 >= end ||
+      segments[closeBracket] !== ']' ||
+      segments[closeBracket + 1] !== '('
+  ) {
+    return -1;
+  }
+
+  let closeParen = closeBracket + 2;
+
+  while (
+      closeParen < end &&
+      !isWhitespace(segments[closeParen]) &&
+      segments[closeParen] !== '(' &&
+      segments[closeParen] !== ')'
+      ) {
+    closeParen += 1;
+  }
+
+  if (
+      closeParen === closeBracket + 2 ||
+      closeParen >= end ||
+      segments[closeParen] !== ')'
+  ) {
+    return -1;
+  }
+
+  return closeParen + 1;
+};
+
+const matchUrlSchemeLength = (
+    segments: string[],
+    i: number,
+    end: number,
+): number => {
+  if (
+      i + 7 > end ||
+      segments[i] !== 'h' ||
+      segments[i + 1] !== 't' ||
+      segments[i + 2] !== 't' ||
+      segments[i + 3] !== 'p'
+  ) {
+    return 0;
+  }
+
+  if (
+      segments[i + 4] === ':' &&
+      segments[i + 5] === '/' &&
+      segments[i + 6] === '/'
+  ) {
+    return 7;
+  }
+
+  if (
+      i + 8 <= end &&
+      segments[i + 4] === 's' &&
+      segments[i + 5] === ':' &&
+      segments[i + 6] === '/' &&
+      segments[i + 7] === '/'
+  ) {
+    return 8;
+  }
+
+  return 0;
+};
+
+/**
+ * Marks single-line indivisible tokens (inline code, Markdown links, bare URLs)
+ * outside fenced code blocks by storing each token's start index (`-1` if none).
+ */
+export const findProtectedTokenStarts = (
+    segments: string[],
+    start: number,
+    end: number,
+    blockAt: Int32Array,
+): Int32Array => {
   let i = start;
-  const mask = new Uint8Array(segments.length);
+  const tokenStart = new Int32Array(segments.length).fill(-1);
 
   while (i < end) {
-    // A backtick can share its grapheme with combining or prepend characters.
+    if (blockAt[i] !== -1) {
+      i += 1;
+
+      continue;
+    }
+
+    // 1. Inline code span (`...`)
     if (segments[i].includes('`')) {
       let close = i + 1;
-
       while (
           close < end &&
+          blockAt[close] === -1 &&
           segments[close] !== '\n' &&
           !segments[close].includes('`')
           ) {
         close += 1;
       }
 
-      if (close < end && segments[close].includes('`')) {
-        mask.fill(1, i, close + 1);
-
+      if (close < end && blockAt[close] === -1 && segments[close].includes('`')) {
+        tokenStart.fill(i, i, close + 1);
         i = close + 1;
+
+        continue;
+      }
+    }
+
+    // 2. Markdown link ([text](url))
+    const linkEnd = matchMarkdownLinkEnd(segments, i, end);
+
+    if (linkEnd !== -1) {
+      tokenStart.fill(i, i, linkEnd);
+      i = linkEnd;
+
+      continue;
+    }
+
+    // 3. Bare URL (http://... or https://...)
+    const schemeLength = matchUrlSchemeLength(segments, i, end);
+
+    if (schemeLength > 0) {
+      let urlEnd = i + schemeLength;
+
+      while (urlEnd < end && blockAt[urlEnd] === -1 && !isWhitespace(segments[urlEnd])) {
+        urlEnd += 1;
+      }
+
+      while (
+          urlEnd > i + schemeLength &&
+          isTrailingUrlPunctuation(segments[urlEnd - 1])
+          ) {
+        urlEnd -= 1;
+      }
+
+      if (urlEnd > i + schemeLength) {
+        tokenStart.fill(i, i, urlEnd);
+        i = urlEnd;
+
         continue;
       }
     }
@@ -73,7 +411,7 @@ export const findInlineCodeMask = (
     i += 1;
   }
 
-  return mask;
+  return tokenStart;
 };
 
 export const findSegmentSplitPointIndex = (
@@ -81,7 +419,8 @@ export const findSegmentSplitPointIndex = (
     cursor: number,
     end: number,
     budget: number,
-    inlineCodeMask: Uint8Array,
+    blockAt: Int32Array,
+    tokenStart: Int32Array,
     minContentIndex: number,
 ): SplitPoint => {
   const endLimit = cursor + budget;
@@ -89,6 +428,7 @@ export const findSegmentSplitPointIndex = (
   // 1. Paragraph break
   for (let i = endLimit; i >= cursor + 1; i -= 1) {
     if (
+        blockAt[i] === -1 &&
         i + 1 < end &&
         segments[i] === '\n' &&
         segments[i + 1] === '\n'
@@ -102,7 +442,7 @@ export const findSegmentSplitPointIndex = (
 
   // 2. Single line break
   for (let i = endLimit; i >= cursor + 1; i -= 1) {
-    if (segments[i] === '\n') {
+    if (blockAt[i] === -1 && segments[i] === '\n') {
       return {
         index: i,
         isMidLine: false,
@@ -110,11 +450,12 @@ export const findSegmentSplitPointIndex = (
     }
   }
 
-  // 3. Sentence boundary ([.!?] followed by whitespace, outside inline code)
+  // 3. Sentence boundary ([.!?] followed by whitespace, outside protected tokens)
   for (let p = endLimit - 1; p >= minContentIndex; p -= 1) {
     if (
         p + 1 < end &&
-        inlineCodeMask[p] === 0 &&
+        blockAt[p] === -1 &&
+        tokenStart[p] === -1 &&
         isSentencePunctuation(segments[p]) &&
         isWhitespace(segments[p + 1])
     ) {
@@ -125,11 +466,12 @@ export const findSegmentSplitPointIndex = (
     }
   }
 
-  // 4. Word boundary (space or tab, outside inline code)
+  // 4. Word boundary (space or tab, outside protected tokens)
   for (let i = endLimit; i >= minContentIndex + 1; i -= 1) {
     if (
-        inlineCodeMask[i] === 0 &&
-        (segments[i] === ' ' || segments[i] === '\t')
+        blockAt[i] === -1 &&
+        tokenStart[i] === -1 &&
+        isHorizontalSpace(segments[i])
     ) {
       return {
         index: i,
@@ -138,9 +480,42 @@ export const findSegmentSplitPointIndex = (
     }
   }
 
-  // 5. Hard split
+  // 5. Boundary right before a straddling indivisible token
+  if (
+      endLimit < end &&
+      blockAt[endLimit] === -1 &&
+      tokenStart[endLimit] !== -1 &&
+      tokenStart[endLimit] > minContentIndex
+  ) {
+    return {
+      index: tokenStart[endLimit],
+      isMidLine: true,
+    };
+  }
+
+  // 6. Hard split
   return {
     index: endLimit,
     isMidLine: true,
+  };
+};
+
+export const findCodeBodySplitIndex = (
+    segments: string[],
+    bodyCursor: number,
+    bodyEnd: number,
+    bodyBudget: number,
+): { index: number; consumeNewline: boolean } => {
+  const endLimit = bodyCursor + bodyBudget;
+
+  for (let i = endLimit; i >= bodyCursor + 1; i -= 1) {
+    if (i + 1 < bodyEnd && segments[i] === '\n') {
+      return {index: i, consumeNewline: true};
+    }
+  }
+
+  return {
+    index: endLimit,
+    consumeNewline: false,
   };
 };

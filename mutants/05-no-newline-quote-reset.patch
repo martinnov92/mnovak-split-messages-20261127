@@ -1,0 +1,13 @@
+diff --git a/solution/split-message.ts b/solution/split-message.ts
+index da1002d..dcf6145 100644
+--- a/solution/split-message.ts
++++ b/solution/split-message.ts
+@@ -224,7 +224,7 @@ const splitWithBudget = (
+     );
+ 
+     cursor = nextCursor;
+-    carriedPrefix = split.isMidLine && !crossedNewline ? activePrefix : '';
++    carriedPrefix = split.isMidLine ? activePrefix : '';
+   }
+ 
+   return chunks;

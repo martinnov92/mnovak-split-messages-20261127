@@ -14,46 +14,59 @@ export function splitMessage(
 ): string[];
 ```
 
-The function cuts a long message into pieces with maximum message length. It should cut at a natural place (paragraph, line, sentence, word) and only cuts through a word when there is no other choice. It never splits a Unicode grapheme cluster (for example emoji), keeps inline code spans intact when an earlier break exists, carries `> ` block-quote prefixes across mid-line splits, and optionally numbers multi-chunk output within the length limit.
+The function splits a message into non-empty chunks of at most `maxChunkLength` extended grapheme clusters while preserving natural boundaries, Markdown fenced code blocks, indivisible tokens, nested block-quote and list prefixes, and optional chunk numbering.
 
 `maxChunkLength` is an upper bound in grapheme clusters, not a target size. Higher-priority boundaries may produce shorter chunks even when more text would fit.
 
-1. Validation is checked in this order:
-   - `text` is not a string, throw `TypeError`.
-   - `maxChunkLength` is not a number, throw `TypeError`.
-   - `maxChunkLength` is a number but not a safe integer that is at least 1, throw `RangeError`.
-   - If `options` is provided (`options !== undefined`):
-     - If `options` is `null`, not an object, or an array, throw `TypeError`.
-     - If `options.numbering !== undefined` and `typeof options.numbering !== 'boolean'`, throw `TypeError`.
-   - The `options` object is never modified.
-2. After params validation, turn every `\r\n` and `\r` into `\n`.
-3. Only a space (`" "`), a tab (`"\t"`), and a newline (`"\n"`) count as whitespace. A non-breaking space (`\u00A0`) or any other Unicode space is ordinary text. Trimming a piece of text means removing these three characters from its start and its end. Whitespace in the middle is left alone.
-4. Length is counted in extended grapheme clusters using `new Intl.Segmenter('und', { granularity: 'grapheme' })`, not with UTF-16 `.length` and not with code points. A family emoji like `"👨‍👩‍👧‍👦"`, a flag like `"🇨🇿"`, and a letter with a combining accent count as 1 and are never torn apart. Every chunk you return is non-empty and has at most `maxChunkLength` graphemes.
-5. Trim the text. If nothing is left, return `[]`. If what is left fits within `maxChunkLength`, return it as the only chunk with no numbering suffix (even if `options.numbering` is `true`).
-6. Inline code spans: on each line of the normalized, trimmed text, scan left to right for backticks (`` ` ``). When a backtick has a later closing backtick on the same line, everything from the opening backtick through the closing backtick (inclusive) is an inline code span, and scanning continues right after the closing backtick. An unmatched backtick on a line is ordinary text. Sentence breaks and word breaks inside an inline code span are ignored so the span stays together whenever an earlier break exists.
-7. Block-quote continuation: a line that starts at column 0 with literally `"> "` (`>` followed by a single ASCII space) is a quoted line. Only one level of `"> "` is carried.
-   - When a quoted line is split mid-line (sentence break, word break, or hard cut) and trimming the leading whitespace of the remainder does not cross a `\n`, prepend `"> "` to the next chunk (consuming 2 graphemes of that chunk's budget). If trimming the remainder crosses a `\n`, the next chunk starts on a new line and does not carry `"> "`.
-   - On an initial quoted line (not a carried continuation), the space in `"> "` and any immediately following spaces or tabs cannot be used as a word break, and sentence breaks only match from the first non-space/tab character after `"> "`.
-   - If splitting a quoted line mid-line leaves no room for content (`budget < 3` on an initial quoted line, or `budget - 2 < 1` on a carried continuation), throw `RangeError`.
-8. While the remaining text is longer than the chunk's content budget `B` (`budget` normally, or `budget - 2` on a carried quote continuation), cut one chunk off its start, then trim both the chunk and what remains. Try these options in order and use the first one that is available. If an option has several candidates, take the latest one that fits.
-   1. A paragraph break (two newlines in a row).
-   2. A line break (a single newline).
-   3. The end of a sentence: a `.`, `!`, or `?` (not inside an inline code span) followed by a space, tab, or newline. The punctuation stays at the end of the chunk. A dot inside a token such as `v24.1` doesn't count, because nothing whitespace-like follows it.
-   4. A word break (a space or tab not inside an inline code span).
-   5. A hard cut after exactly `B` graphemes.
-   For options 1, 2, and 4, the chunk is everything before the break and the break itself is thrown away. The break may start right after the first `B` graphemes, so a chunk of exactly `B` graphemes followed by a space is fine. For option 3, the punctuation has to be inside the first `B` graphemes, while the whitespace after it may be the first grapheme past `B`.
-9. Chunk numbering: when `options?.numbering === true` and the message does not fit in 1 chunk:
-   - Append `" (k/n)"` to chunk `k` of `n` (`1 <= k <= n`, `n >= 2`), counted inside `maxChunkLength` (length `4 + digits(k) + digits(n)`).
-   - Try `totalDigits = 1, 2, 3, ...` in ascending order. For each `totalDigits`, split the message where chunk `k` has `budget = maxChunkLength - (4 + digits(k) + totalDigits)`. Stop at the first `totalDigits` that finishes with fewer than `10^totalDigits` chunks (`digits(n) <= totalDigits`). If any chunk's budget becomes `< 1` (or too small for a required quote prefix), throw `RangeError`.
+1. **Validation** (checked in this exact order):
+   - `text` is not a string -> throw `TypeError`.
+   - `maxChunkLength` is not a number -> throw `TypeError`.
+   - `maxChunkLength` is not a safe integer `>= 1` -> throw `RangeError`.
+   - If `options !== undefined`:
+     - `options` is `null`, not an object, or an array -> throw `TypeError`.
+     - `options.numbering !== undefined` and not a boolean -> throw `TypeError`.
+   - The `options` object must never be mutated.
+2. **Line endings.** Convert all `\r\n` and `\r` sequences to `\n`.
+3. **Whitespace and trimming.** Only ASCII space (`" "`), tab (`"\t"`), and newline (`"\n"`) are whitespace; non-breaking space (`\u00A0`) and other Unicode spaces are ordinary text. Trimming removes leading and trailing whitespace except that leading spaces/tabs on a line starting with a structured prefix (rule 7) are preserved. Internal whitespace is left untouched.
+4. **Grapheme clusters.** Measure all lengths in extended grapheme clusters using `new Intl.Segmenter('und', { granularity: 'grapheme' })` (never UTF-16 code units or code points). Emoji sequences (families, flags, skin tones) and base letters with combining marks count as 1 and are never split.
+5. **Empty and single-chunk fast path.** After trimming the message, return `[]` if nothing remains. If the entire trimmed message fits within `maxChunkLength`, return it as a single chunk without any numbering suffix (even when `options.numbering` is `true`).
+6. **Fenced code blocks.** On the normalized, trimmed text, a line starting at column 0 with `` ``` `` and containing no other `` ` `` character opens a fenced code block; the first later line whose entire content is `` ``` `` closes it. An unclosed opening fence is ordinary text.
+   - Inside a fenced code block, indivisible token rules, quote/list prefixes, sentence/word splits, and whitespace trimming do not apply.
+   - A fenced code block is never split if it fits whole in a chunk; when preceding text prevents it from fitting in the current chunk, the preceding line or paragraph break ends the prose chunk and the code block starts the next chunk.
+   - If a fenced code block exceeds the available chunk capacity on its own, split its body across multiple valid fenced chunks, each wrapped with the original opening fence line and a closing `` ``` `` line (both counted within `maxChunkLength`). Prefer splitting the body at the latest `\n` that leaves at least one grapheme of body remaining (consuming only that single `\n` so indentation and blank lines stay intact), falling back to a hard cut with no characters dropped. Any text following a split code block starts in the next chunk.
+   - If an oversized fenced code block has an empty body or leaves no room for even 1 grapheme of body inside the fences, throw `RangeError`.
+7. **Nested block quotes and list items.** Outside fenced code blocks, a line has a *structured prefix* if it begins with optional leading indentation (spaces/tabs) followed by:
+   - one or more consecutive `"> "` quote markers (for example `"> "`, `"> > "`, `"  > > "`), optionally followed by spaces/tabs and a bullet marker (`"- "`, `"* "`, or `"+ "`, for example `"> - "`), or
+   - a single bullet marker (`"- "`, `"* "`, or `"+ "`, for example `"- "`, `"  - "`, `"\t* "`).
+   - When a line with a structured prefix is split mid-line and the next chunk continues on the same line (skipping whitespace does not cross a `\n`), the next chunk carries that full structured prefix including its indentation (counted within `maxChunkLength`).
+   - Spaces/tabs within or immediately after the initial structured prefix are not word-break positions, and sentence breaks only apply after the prefix and any immediately following spaces/tabs.
+   - If splitting a prefixed line mid-line leaves no room for at least 1 grapheme of content after the prefix, throw `RangeError`.
+8. **Indivisible tokens.** Outside fenced code blocks, the following single-line tokens are indivisible (checked left to right in this priority):
+   - Inline code spans: `` `...` `` paired on the same line (an unmatched `` ` `` is ordinary text).
+   - Markdown links: `[text](url)` on a single line where `text` is non-empty without `[`, `]`, or `\n`, and `url` is non-empty without whitespace, `(`, or `)`.
+   - Bare URLs: starting with `http://` or `https://` through the next whitespace, excluding any trailing `.`, `!`, `?`, `,`, `;`, or `:` (must have at least one character remaining after `://`).
+   - Sentence and word breaks inside an indivisible token are ignored. If no earlier break exists and a hard cut would land inside an indivisible token that does not start at the beginning of the chunk's content, break immediately before the token so it moves whole to the next chunk. Only when a single indivisible token exceeds the chunk's capacity on its own does it fall back to a hard cut.
+9. **Prose boundary priority.** When remaining text outside code-block splitting exceeds the available chunk capacity, choose the first available option below (taking the latest valid position for that option, never inside a fenced code block):
+   1. Paragraph break (`\n\n`).
+   2. Line break (`\n`).
+   3. Sentence end: `.`, `!`, or `?` (outside indivisible tokens) followed by space, tab, or newline; the punctuation remains at the end of the chunk (while the following whitespace may sit immediately past the limit).
+   4. Word break: space or tab (outside indivisible tokens).
+   5. Boundary immediately before an indivisible token that straddles the limit (when preceded by content in the chunk).
+   6. Hard cut at the chunk capacity.
+   For options 1, 2, and 4, the break itself is discarded and may sit immediately after a full chunk.
+10. **Chunk numbering.** When `options?.numbering === true` and the message requires multiple chunks:
+    - Append `(k/n)` to each chunk `k` of `n` (`1 <= k <= n`, `n >= 2`), separated by `"\n"` if the chunk ends with a fenced code block's closing `` ``` `` line and by `" "` otherwise.
+    - The separator and `(k/n)` tag count toward `maxChunkLength`. Use the smallest number of digits for `n` under which the entire split fits.
+    - If `maxChunkLength` leaves too little room to make progress with the required numbering tag (including alongside any required quote/list prefix or code fences), throw `RangeError`.
 
-Examples
+### Examples
 
 ```text
 splitMessage("Hello world, how are you?", 10) -> ["Hello", "world, how", "are you?"]
-splitMessage("First.\n\nSecond. Third", 16) -> ["First.", "Second. Third"]
-splitMessage("Node v24.1 is out. Try it now!", 24) -> ["Node v24.1 is out.", "Try it now!"]
-splitMessage("A `foo. bar` baz", 12) -> ["A `foo. bar`", "baz"]
-splitMessage("> Run `npm test` now", 18, { numbering: true }) -> ["> Run (1/3)", "> `npm test` (2/3)", "> now (3/3)"]
+splitMessage("List:\n  - first very long item", 17) -> ["List:", "  - first very", "  - long item"]
+splitMessage("Check [Go! Now](https://a.co) ok", 24) -> ["Check", "[Go! Now](https://a.co)", "ok"]
+splitMessage("URL:https://example.com", 19) -> ["URL:", "https://example.com"]
+splitMessage("Intro\n```js\nx = 1\n```", 19, { numbering: true }) -> ["Intro (1/3)", "```js\nx =\n```\n(2/3)", "```js\n 1\n```\n(3/3)"]
 splitMessage("aa bb cc dd ee ff gg hh ii jj", 9, { numbering: true })
 -> ["aa (1/11)", "bb (2/11)", "cc (3/11)", "dd (4/11)", "ee (5/11)",
     "ff (6/11)", "gg (7/11)", "hh (8/11)", "ii (9/11)", "j (10/11)", "j (11/11)"]

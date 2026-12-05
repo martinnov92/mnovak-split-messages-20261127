@@ -4,8 +4,8 @@ export interface SplitMessageOptions {
 
 /**
  * Splits a message into chunks of at most `maxChunkLength` grapheme clusters,
- * preserving inline code spans, carrying `> ` quote prefixes across mid-line
- * splits, and optionally numbering multi-chunk output within the length limit.
+ * preserving fenced code blocks, indivisible tokens, nested quote/list
+ * prefixes, and optional chunk numbering within the length limit.
  */
 export function splitMessage(
     _text: string,
@@ -14,4 +14,3 @@ export function splitMessage(
 ): string[] {
   throw new Error('Not implemented');
 }
-

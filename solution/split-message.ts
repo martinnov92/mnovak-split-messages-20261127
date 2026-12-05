@@ -1,9 +1,15 @@
 import {
-  findInlineCodeMask,
+  type CodeBlock,
+  findCodeBlocks,
+  findCodeBodySplitIndex,
+  findProtectedTokenStarts,
   findSegmentSplitPointIndex,
+  getLinePrefixEnd,
   getSuffixLength,
+  isCodeBlockEnd,
   isWhitespace,
   splitTextToSegmentsArray,
+  trimDocumentBounds,
   trimWhitespace,
 } from './helpers.ts';
 
@@ -11,40 +17,65 @@ export interface SplitMessageOptions {
   numbering?: boolean;
 }
 
-const skipLeadingWhitespace = (
+interface RawChunk {
+  text: string;
+  endsWithCodeFence: boolean;
+}
+
+const skipWhitespacePreservingPrefix = (
     segments: string[],
     start: number,
     end: number,
 ): { nextCursor: number; crossedNewline: boolean } => {
   let nextCursor = start;
   let crossedNewline = false;
+  let lineStart = start;
 
   while (nextCursor < end && isWhitespace(segments[nextCursor])) {
     if (segments[nextCursor] === '\n') {
       crossedNewline = true;
+      lineStart = nextCursor + 1;
     }
 
     nextCursor += 1;
   }
 
-  return {nextCursor, crossedNewline};
+  if (
+      crossedNewline &&
+      lineStart < nextCursor &&
+      getLinePrefixEnd(segments, lineStart, end) !== -1
+  ) {
+    return {
+      nextCursor: lineStart,
+      crossedNewline: true,
+    };
+  }
+
+  return {
+    nextCursor,
+    crossedNewline,
+  };
 };
 
 const splitWithBudget = (
     segments: string[],
     start: number,
     end: number,
-    inlineCodeMask: Uint8Array,
+    codeBlocks: CodeBlock[],
+    blockAt: Int32Array,
+    tokenStart: Int32Array,
     maxChunkLength: number,
     totalDigits: number,
-): string[] | null => {
-  const chunks: string[] = [];
+): RawChunk[] | null => {
+  const chunks: RawChunk[] = [];
   const maxChunks = totalDigits > 0 ? 10 ** totalDigits - 1 : Infinity;
 
   let cursor = start;
-  let carriedQuote: boolean = false;
+  let activeBodyCursor = 0;
+  let activeBlockIndex = -1;
+  let carriedPrefix: string = '';
 
-  while (cursor < end) {
+  while (activeBlockIndex !== -1 || cursor < end) {
     if (chunks.length >= maxChunks) {
       return null;
     }
@@ -58,33 +89,98 @@ const splitWithBudget = (
       throw new RangeError('maxChunkLength is too small to fit the numbering suffix.');
     }
 
-    const effectiveBudget = carriedQuote ? budget - 2 : budget;
+    const startsOverflowingCodeBlock =
+        activeBlockIndex === -1 &&
+        carriedPrefix.length === 0 &&
+        blockAt[cursor] !== -1 &&
+        codeBlocks[blockAt[cursor]].start === cursor &&
+        codeBlocks[blockAt[cursor]].end - cursor > budget;
+
+    if (activeBlockIndex !== -1 || startsOverflowingCodeBlock) {
+      if (activeBlockIndex === -1) {
+        const blockIndex = blockAt[cursor];
+        const block = codeBlocks[blockIndex];
+
+        if (block.bodyEnd <= block.bodyStart) {
+          throw new RangeError('maxChunkLength is too small to fit an empty fenced code block.');
+        }
+
+        activeBlockIndex = blockIndex;
+        activeBodyCursor = block.bodyStart;
+      }
+
+      const block = codeBlocks[activeBlockIndex];
+      const bodyBudget = budget - (block.openFenceLength + 5);
+
+      if (bodyBudget < 1) {
+        throw new RangeError('maxChunkLength is too small to split a fenced code block.');
+      }
+
+      if (block.bodyEnd - activeBodyCursor <= bodyBudget) {
+        const bodySlice = segments.slice(activeBodyCursor, block.bodyEnd).join('');
+
+        chunks.push({
+          text: `${block.openFence}\n${bodySlice}\n\`\`\``,
+          endsWithCodeFence: true,
+        });
+
+        const {nextCursor} = skipWhitespacePreservingPrefix(segments, block.end, end);
+
+        carriedPrefix = '';
+        cursor = nextCursor;
+        activeBlockIndex = -1;
+      } else {
+        const split = findCodeBodySplitIndex(
+            segments,
+            activeBodyCursor,
+            block.bodyEnd,
+            bodyBudget,
+        );
+        const bodySlice = segments.slice(activeBodyCursor, split.index).join('');
+
+        chunks.push({
+          text: `${block.openFence}\n${bodySlice}\n\`\`\``,
+          endsWithCodeFence: true,
+        });
+
+        activeBodyCursor = split.consumeNewline ? split.index + 1 : split.index;
+      }
+
+      continue;
+    }
+
+    const effectiveBudget = budget - carriedPrefix.length;
 
     if (effectiveBudget < 1) {
-      throw new RangeError('maxChunkLength is too small to continue a block quote.');
+      throw new RangeError('maxChunkLength is too small to continue a block quote or list item.');
     }
 
     if (end - cursor <= effectiveBudget) {
       const content = segments.slice(cursor, end).join('');
 
-      chunks.push(carriedQuote ? `> ${content}` : content);
-
+      chunks.push({
+        text: `${carriedPrefix}${content}`,
+        endsWithCodeFence: isCodeBlockEnd(end, codeBlocks, blockAt),
+      });
       break;
     }
 
     const isLineStart = cursor === start || segments[cursor - 1] === '\n';
-    const isInitialQuote: boolean =
-        !carriedQuote &&
-        isLineStart &&
-        cursor + 1 < end &&
-        segments[cursor] === '>' &&
-        segments[cursor + 1].startsWith(' ');
-    const currentLineIsQuoted: boolean = carriedQuote || isInitialQuote;
+    const initialPrefixEnd =
+        carriedPrefix.length === 0 && isLineStart && blockAt[cursor] === -1
+            ? getLinePrefixEnd(segments, cursor, end)
+            : -1;
+    const activePrefix: string =
+        carriedPrefix.length > 0
+            ? carriedPrefix
+            : initialPrefixEnd !== -1
+                ? segments.slice(cursor, initialPrefixEnd).join('')
+                : '';
 
     let minContentIndex = cursor;
 
-    if (isInitialQuote) {
-      minContentIndex = cursor + 2;
+    if (initialPrefixEnd !== -1) {
+      minContentIndex = initialPrefixEnd;
 
       while (
           minContentIndex < end &&
@@ -99,23 +195,36 @@ const splitWithBudget = (
         cursor,
         end,
         effectiveBudget,
-        inlineCodeMask,
+        blockAt,
+        tokenStart,
         minContentIndex,
     );
 
-    if (split.isMidLine && isInitialQuote && effectiveBudget < 3) {
-      throw new RangeError('maxChunkLength is too small to split a block quote line.');
+    if (
+        split.isMidLine &&
+        initialPrefixEnd !== -1 &&
+        effectiveBudget < initialPrefixEnd - cursor + 1
+    ) {
+      throw new RangeError('maxChunkLength is too small to split a prefixed line.');
     }
 
-    const [leftStart, leftEnd] = trimWhitespace(segments, cursor, split.index);
+    const [trimmedStart, leftEnd] = trimWhitespace(segments, cursor, split.index);
+    const leftStart = initialPrefixEnd !== -1 ? cursor : trimmedStart;
     const content = segments.slice(leftStart, leftEnd).join('');
 
-    chunks.push(carriedQuote ? `> ${content}` : content);
+    chunks.push({
+      text: `${carriedPrefix}${content}`,
+      endsWithCodeFence: isCodeBlockEnd(leftEnd, codeBlocks, blockAt),
+    });
 
-    const {nextCursor, crossedNewline} = skipLeadingWhitespace(segments, split.index, end);
+    const {nextCursor, crossedNewline} = skipWhitespacePreservingPrefix(
+        segments,
+        split.index,
+        end,
+    );
 
     cursor = nextCursor;
-    carriedQuote = split.isMidLine && currentLineIsQuoted && !crossedNewline;
+    carriedPrefix = split.isMidLine && !crossedNewline ? activePrefix : '';
   }
 
   return chunks;
@@ -123,8 +232,8 @@ const splitWithBudget = (
 
 /**
  * Splits a message into chunks of at most `maxChunkLength` grapheme clusters,
- * preserving inline code spans, carrying `> ` quote prefixes across mid-line
- * splits, and optionally numbering multi-chunk output within the length limit.
+ * preserving fenced code blocks, indivisible tokens, nested quote/list
+ * prefixes, and optional chunk numbering within the length limit.
  */
 export function splitMessage(
     text: string,
@@ -164,7 +273,7 @@ export function splitMessage(
 
   // Split text into segments using Intl.Segmenter
   const segments = splitTextToSegmentsArray(normalizedText);
-  const [start, end] = trimWhitespace(segments);
+  const [start, end] = trimDocumentBounds(segments);
 
   if (start === end) {
     return [];
@@ -174,10 +283,22 @@ export function splitMessage(
     return [segments.slice(start, end).join('')];
   }
 
-  const inlineCodeMask = findInlineCodeMask(segments, start, end);
+  const {blocks, blockAt} = findCodeBlocks(segments, start, end);
+  const tokenStart = findProtectedTokenStarts(segments, start, end, blockAt);
 
   if (!numbering) {
-    return splitWithBudget(segments, start, end, inlineCodeMask, maxChunkLength, 0)!;
+    const rawChunks = splitWithBudget(
+        segments,
+        start,
+        end,
+        blocks,
+        blockAt,
+        tokenStart,
+        maxChunkLength,
+        0,
+    );
+
+    return rawChunks ? rawChunks.map((chunk) => chunk.text) : [];
   }
 
   for (let totalDigits = 1; ; totalDigits += 1) {
@@ -185,7 +306,9 @@ export function splitMessage(
         segments,
         start,
         end,
-        inlineCodeMask,
+        blocks,
+        blockAt,
+        tokenStart,
         maxChunkLength,
         totalDigits,
     );
@@ -193,7 +316,11 @@ export function splitMessage(
     if (chunks !== null) {
       const total = chunks.length;
 
-      return chunks.map((chunk, index) => `${chunk} (${index + 1}/${total})`);
+      return chunks.map((chunk, index) => {
+        const separator = chunk.endsWithCodeFence ? '\n' : ' ';
+
+        return `${chunk.text}${separator}(${index + 1}/${total})`;
+      });
     }
   }
 }

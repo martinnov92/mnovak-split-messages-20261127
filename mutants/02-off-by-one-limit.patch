@@ -1,0 +1,31 @@
+diff --git a/solution/helpers.ts b/solution/helpers.ts
+index 91b9e21..9cc6e77 100644
+--- a/solution/helpers.ts
++++ b/solution/helpers.ts
+@@ -426,7 +426,7 @@ export const findSegmentSplitPointIndex = (
+   const endLimit = cursor + budget;
+ 
+   // 1. Paragraph break
+-  for (let i = endLimit; i >= cursor + 1; i -= 1) {
++  for (let i = endLimit - 1; i >= cursor + 1; i -= 1) {
+     if (
+         blockAt[i] === -1 &&
+         i + 1 < end &&
+@@ -441,7 +441,7 @@ export const findSegmentSplitPointIndex = (
+   }
+ 
+   // 2. Single line break
+-  for (let i = endLimit; i >= cursor + 1; i -= 1) {
++  for (let i = endLimit - 1; i >= cursor + 1; i -= 1) {
+     if (blockAt[i] === -1 && segments[i] === '\n') {
+       return {
+         index: i,
+@@ -467,7 +467,7 @@ export const findSegmentSplitPointIndex = (
+   }
+ 
+   // 4. Word boundary (space or tab, outside protected tokens)
+-  for (let i = endLimit; i >= minContentIndex + 1; i -= 1) {
++  for (let i = endLimit - 1; i >= minContentIndex + 1; i -= 1) {
+     if (
+         blockAt[i] === -1 &&
+         tokenStart[i] === -1 &&

@@ -1,0 +1,15 @@
+diff --git a/solution/helpers.ts b/solution/helpers.ts
+index 91b9e21..39f7492 100644
+--- a/solution/helpers.ts
++++ b/solution/helpers.ts
+@@ -40,9 +40,7 @@ export const getSuffixLength = (chunkNumber: number, totalDigits: number): numbe
+     4 + digitCount(chunkNumber) + totalDigits;
+ 
+ export const splitTextToSegmentsArray = (text: string): string[] => {
+-  const segments = segmenter.segment(text);
+-
+-  return Array.from(segments, (item) => item.segment);
++  return [...text];
+ };
+ 
+ export const trimWhitespace = (

@@ -1,0 +1,50 @@
+diff --git a/solution/helpers.ts b/solution/helpers.ts
+index 91b9e21..028e087 100644
+--- a/solution/helpers.ts
++++ b/solution/helpers.ts
+@@ -450,31 +450,31 @@ export const findSegmentSplitPointIndex = (
+     }
+   }
+ 
+-  // 3. Sentence boundary ([.!?] followed by whitespace, outside protected tokens)
+-  for (let p = endLimit - 1; p >= minContentIndex; p -= 1) {
++  // 4. Word boundary (space or tab, outside protected tokens)
++  for (let i = endLimit; i >= minContentIndex + 1; i -= 1) {
+     if (
+-        p + 1 < end &&
+-        blockAt[p] === -1 &&
+-        tokenStart[p] === -1 &&
+-        isSentencePunctuation(segments[p]) &&
+-        isWhitespace(segments[p + 1])
++        blockAt[i] === -1 &&
++        tokenStart[i] === -1 &&
++        isHorizontalSpace(segments[i])
+     ) {
+       return {
+-        index: p + 1,
++        index: i,
+         isMidLine: true,
+       };
+     }
+   }
+ 
+-  // 4. Word boundary (space or tab, outside protected tokens)
+-  for (let i = endLimit; i >= minContentIndex + 1; i -= 1) {
++  // 3. Sentence boundary ([.!?] followed by whitespace, outside protected tokens)
++  for (let p = endLimit - 1; p >= minContentIndex; p -= 1) {
+     if (
+-        blockAt[i] === -1 &&
+-        tokenStart[i] === -1 &&
+-        isHorizontalSpace(segments[i])
++        p + 1 < end &&
++        blockAt[p] === -1 &&
++        tokenStart[p] === -1 &&
++        isSentencePunctuation(segments[p]) &&
++        isWhitespace(segments[p + 1])
+     ) {
+       return {
+-        index: i,
++        index: p + 1,
+         isMidLine: true,
+       };
+     }

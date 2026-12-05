@@ -1,0 +1,29 @@
+diff --git a/solution/helpers.ts b/solution/helpers.ts
+index 91b9e21..1a7c0c1 100644
+--- a/solution/helpers.ts
++++ b/solution/helpers.ts
+@@ -455,7 +455,6 @@ export const findSegmentSplitPointIndex = (
+     if (
+         p + 1 < end &&
+         blockAt[p] === -1 &&
+-        tokenStart[p] === -1 &&
+         isSentencePunctuation(segments[p]) &&
+         isWhitespace(segments[p + 1])
+     ) {
+@@ -470,7 +469,6 @@ export const findSegmentSplitPointIndex = (
+   for (let i = endLimit; i >= minContentIndex + 1; i -= 1) {
+     if (
+         blockAt[i] === -1 &&
+-        tokenStart[i] === -1 &&
+         isHorizontalSpace(segments[i])
+     ) {
+       return {
+@@ -484,7 +482,7 @@ export const findSegmentSplitPointIndex = (
+   if (
+       endLimit < end &&
+       blockAt[endLimit] === -1 &&
+-      tokenStart[endLimit] !== -1 &&
++      false &&
+       tokenStart[endLimit] > minContentIndex
+   ) {
+     return {

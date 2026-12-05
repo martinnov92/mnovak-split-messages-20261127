@@ -1,0 +1,13 @@
+diff --git a/solution/split-message.ts b/solution/split-message.ts
+index da1002d..5538299 100644
+--- a/solution/split-message.ts
++++ b/solution/split-message.ts
+@@ -317,7 +317,7 @@ export function splitMessage(
+       const total = chunks.length;
+ 
+       return chunks.map((chunk, index) => {
+-        const separator = chunk.endsWithCodeFence ? '\n' : ' ';
++        const separator = ' ';
+ 
+         return `${chunk.text}${separator}(${index + 1}/${total})`;
+       });

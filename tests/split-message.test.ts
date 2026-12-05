@@ -127,10 +127,7 @@ describe('paragraphs and lines', () => {
   });
 
   it('paragraph break right at the maxChunkLength', () => {
-    assert.deepEqual(
-        splitMessage('a\n\nb\n\nc', 4),
-        ['a\n\nb', 'c'],
-    );
+    assert.deepEqual(splitMessage('a\n\nb\n\nc', 4), ['a\n\nb', 'c']);
   });
 
   it('extra blank lines between paragraphs disappear', () => {
@@ -269,7 +266,7 @@ describe('unicode', () => {
   });
 });
 
-describe('inline code spans', () => {
+describe('indivisible tokens (inline code, URLs, Markdown links)', () => {
   it('inline code span is kept intact instead of splitting on internal space', () => {
     assert.deepEqual(splitMessage('Run `npm test` now', 12), ['Run', '`npm test`', 'now']);
   });
@@ -285,13 +282,72 @@ describe('inline code spans', () => {
   it('unmatched backtick on a line is ordinary text', () => {
     assert.deepEqual(splitMessage('Say `hi there now', 10), ['Say `hi', 'there now']);
   });
+
+  it('markdown link with spaces and punctuation stays intact', () => {
+    assert.deepEqual(splitMessage('See [click here](https://a.co) now', 26), [
+      'See',
+      '[click here](https://a.co)',
+      'now',
+    ]);
+    assert.deepEqual(splitMessage('Check [Go! Now](https://a.co) ok', 24), [
+      'Check',
+      '[Go! Now](https://a.co)',
+      'ok',
+    ]);
+  });
+
+  it('oversized markdown link falls back to hard cut without breaking on internal spaces', () => {
+    assert.deepEqual(splitMessage('[long label](https://a.co)', 10), [
+      '[long labe',
+      'l](https:/',
+      '/a.co)',
+    ]);
+  });
+
+  it('URL without preceding space breaks before the URL when it fits', () => {
+    assert.deepEqual(splitMessage('URL:https://example.com', 19), [
+      'URL:',
+      'https://example.com',
+    ]);
+  });
+
+  it('trailing sentence punctuation after a bare URL still ends the sentence', () => {
+    assert.deepEqual(splitMessage('Visit https://example.com. Next words', 32), [
+      'Visit https://example.com.',
+      'Next words',
+    ]);
+  });
 });
 
-describe('block quotes', () => {
+describe('nested block quotes and list prefixes', () => {
   it('carries > prefix onto continuation chunk on mid-line split', () => {
     assert.deepEqual(splitMessage('> Hello world, how are you?', 15), [
       '> Hello world,',
       '> how are you?',
+    ]);
+  });
+
+  it('carries nested > > quote prefix onto continuation chunk', () => {
+    assert.deepEqual(splitMessage('> > Hello world, how are you?', 17), [
+      '> > Hello world,',
+      '> > how are you?',
+    ]);
+  });
+
+  it('carries indented bullet prefix and preserves indentation after newline', () => {
+    assert.deepEqual(splitMessage('List:\n  - first very long item', 17), [
+      'List:',
+      '  - first very',
+      '  - long item',
+    ]);
+    assert.deepEqual(splitMessage('* one two three', 10), ['* one two', '* three']);
+  });
+
+  it('carries combined indented quote and bullet prefix', () => {
+    assert.deepEqual(splitMessage('  > - alpha beta gamma', 14), [
+      '  > - alpha',
+      '  > - beta',
+      '  > - gamma',
     ]);
   });
 
@@ -316,10 +372,69 @@ describe('block quotes', () => {
     assert.deepEqual(splitMessage('>\u00A0hello world', 8), ['>\u00A0hello', 'world']);
   });
 
-  it('throws RangeError when maxChunkLength cannot fit a quoted line split', () => {
+  it('throws RangeError when maxChunkLength cannot fit a prefixed line split', () => {
     assert.throws(() => splitMessage('> hello', 2), RangeError);
+    assert.throws(() => splitMessage('  - alpha', 4), RangeError);
     assert.deepEqual(splitMessage('> a', 3), ['> a']);
     assert.deepEqual(splitMessage('> ab', 3), ['> a', '> b']);
+    assert.deepEqual(splitMessage('  - ab', 5), ['  - a', '  - b']);
+  });
+});
+
+describe('fenced code blocks', () => {
+  it('fenced code block stays intact and moves to next chunk when it does not fit with preceding prose', () => {
+    assert.deepEqual(splitMessage('Intro\n```js\nlet a = 1;\n```', 22), [
+      'Intro',
+      '```js\nlet a = 1;\n```',
+    ]);
+  });
+
+  it('fenced code block that fits with prose stays whole', () => {
+    assert.deepEqual(splitMessage('Hi\n```js\nx\n```\nBye', 14), ['Hi\n```js\nx\n```', 'Bye']);
+  });
+
+  it('splits oversized code block by lines while preserving language tag and indentation', () => {
+    assert.deepEqual(splitMessage('```py\n  a = 1\n  b = 2\n  c = 3\n```', 25), [
+      '```py\n  a = 1\n  b = 2\n```',
+      '```py\n  c = 3\n```',
+    ]);
+  });
+
+  it('does not apply sentence breaks or quote prefixes inside fenced code blocks', () => {
+    assert.deepEqual(splitMessage('```\n> a. b\n> c. d\n```', 13), [
+      '```\n> a. \n```',
+      '```\nb\n```',
+      '```\n> c. \n```',
+      '```\nd\n```',
+    ]);
+  });
+
+  it('starts text after a split code block in a new chunk', () => {
+    assert.deepEqual(splitMessage('```js\nline1\nline2\n```\nDone', 20), [
+      '```js\nline1\n```',
+      '```js\nline2\n```',
+      'Done',
+    ]);
+  });
+
+  it('treats unclosed fence and inline triple backticks as ordinary text', () => {
+    assert.deepEqual(splitMessage('```js\nHello world. Next sentence', 20), [
+      '```js',
+      'Hello world.',
+      'Next sentence',
+    ]);
+    assert.deepEqual(splitMessage('```code```\nHello world', 12), ['```code```', 'Hello world']);
+  });
+
+  it('throws RangeError when a code block cannot fit within maxChunkLength', () => {
+    assert.deepEqual(splitMessage('```ts\n```', 9), ['```ts\n```']);
+    assert.throws(() => splitMessage('```ts\n```', 8), RangeError);
+    assert.throws(() => splitMessage('```js\nabc\n```', 10), RangeError);
+    assert.deepEqual(splitMessage('```js\nabc\n```', 11), [
+      '```js\na\n```',
+      '```js\nb\n```',
+      '```js\nc\n```',
+    ]);
   });
 });
 
@@ -369,17 +484,30 @@ describe('numbering and interacting rules', () => {
     assert.throws(() => splitMessage('abcdefg', 6, {numbering: true}), RangeError);
   });
 
-  it('combines inline code, block quote continuation, and numbering', () => {
+  it('numbered fenced code block uses newline before the counter tag', () => {
+    assert.deepEqual(splitMessage('```js\nx = 1\n```\nDone here!', 22, {numbering: true}), [
+      '```js\nx = 1\n```\n(1/2)',
+      'Done here! (2/2)',
+    ]);
+  });
+
+  it('numbering forces a code block to split and formats both prose and code tags', () => {
+    assert.deepEqual(splitMessage('Intro\n```js\nx = 1\n```', 19, {numbering: true}), [
+      'Intro (1/3)',
+      '```js\nx =\n```\n(2/3)',
+      '```js\n 1\n```\n(3/3)',
+    ]);
+  });
+
+  it('combines indented list, link, quote continuation, and numbering', () => {
     assert.deepEqual(splitMessage('> Run `npm test` now', 18, {numbering: true}), [
       '> Run (1/3)',
       '> `npm test` (2/3)',
       '> now (3/3)',
     ]);
-    assert.deepEqual(splitMessage('> one two three', 12, {numbering: true}), [
-      '> one (1/4)',
-      '> two (2/4)',
-      '> thre (3/4)',
-      '> e (4/4)',
+    assert.deepEqual(splitMessage('  - See [Go! Now](https://a.co)', 27), [
+      '  - See',
+      '  - [Go! Now](https://a.co)',
     ]);
     assert.throws(() => splitMessage('> hi there', 8, {numbering: true}), RangeError);
   });

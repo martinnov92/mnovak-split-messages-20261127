@@ -1,0 +1,13 @@
+diff --git a/solution/helpers.ts b/solution/helpers.ts
+index 91b9e21..27aed71 100644
+--- a/solution/helpers.ts
++++ b/solution/helpers.ts
+@@ -37,7 +37,7 @@ const isTrailingUrlPunctuation = (char: string): boolean =>
+ export const digitCount = (value: number): number => String(value).length;
+ 
+ export const getSuffixLength = (chunkNumber: number, totalDigits: number): number =>
+-    4 + digitCount(chunkNumber) + totalDigits;
++    4 + 1 + totalDigits;
+ 
+ export const splitTextToSegmentsArray = (text: string): string[] => {
+   const segments = segmenter.segment(text);

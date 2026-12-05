@@ -1,0 +1,14 @@
+diff --git a/solution/split-message.ts b/solution/split-message.ts
+index da1002d..8c6c492 100644
+--- a/solution/split-message.ts
++++ b/solution/split-message.ts
+@@ -42,8 +42,7 @@ const skipWhitespacePreservingPrefix = (
+ 
+   if (
+       crossedNewline &&
+-      lineStart < nextCursor &&
+-      getLinePrefixEnd(segments, lineStart, end) !== -1
++      false
+   ) {
+     return {
+       nextCursor: lineStart,

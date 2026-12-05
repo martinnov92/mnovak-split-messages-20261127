@@ -21,3 +21,19 @@ IMPL=solution node --test tests/split-message.test.ts
 ```bash
 IMPL=starter node --test tests/split-message.test.ts
 ```
+
+## Verify all 8 mutant patches (every patch must fail the test suite)
+
+```bash
+for patch in mutants/*.patch; do
+  echo "=== Testing $patch ==="
+  git apply "$patch"
+  if IMPL=solution node --test tests/split-message.test.ts >/dev/null 2>&1; then
+    echo "FAIL: $patch survived!"
+    git apply -R "$patch"
+    exit 1
+  else
+    echo "CAUGHT: $patch"
+  fi
+  git apply -R "$patch"
+done
